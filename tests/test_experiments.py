@@ -11,7 +11,7 @@ import pandas as pd
 import torch
 
 from fedbgt import experiment
-from fedbgt.metrics import accuracy_at_budget, mean_accuracy
+from fedbgt.metrics import accuracy_at_budget, interval_mean, mean_accuracy
 from fedbgt.policy import full_spec, round_overhead
 from fedbgt.protocols import COMPARISONS, CONTROL, COST_MEMORY, LITE, MEMORY, ZERO_FEEDBACK
 
@@ -34,6 +34,16 @@ class ExperimentTests(unittest.TestCase):
         self.assertAlmostEqual(accuracy_at_budget(curve, 5.0), 0.4)
         self.assertTrue(np.isnan(accuracy_at_budget(curve, 8.0)))
         self.assertAlmostEqual(mean_accuracy(curve, 2.0, 5.0), (40 + 2 * 45) / 3)
+
+    def test_interval_loss_keeps_its_original_scale(self):
+        curve = pd.DataFrame(
+            {"cumulative_system_cost": [7.0, 1.0, 3.0], "val_loss": [1.0, 2.0, 1.5]}
+        )
+        self.assertAlmostEqual(interval_mean(curve, "val_loss", 2.0, 5.0), (1.625 + 2 * 1.375) / 3)
+        with self.assertRaises(ValueError):
+            interval_mean(curve, "val_loss", 2.0, 8.0)
+        with self.assertRaises(ValueError):
+            interval_mean(curve, "val_loss", 2.0, 2.0)
 
     def test_resume_after_one_method(self):
         generator = torch.Generator().manual_seed(9)

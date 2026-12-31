@@ -77,8 +77,65 @@ def min_proxy_policy(v, cfg):
     return p
 
 
-def cost_variance(path):
-    """Compute the five points in Fig. 2(c) at the final FedBGT-VR costs and weights."""
+def min_proxy_at_cost(cost, v, reference, cfg):
+    """Minimize V subject to the surrogate cost of a feasible reference policy."""
+    m, lower, upper = cfg["participation_budget"], cfg["p_min"], cfg["p_max"]
+    a = _proxy_weights(v, cfg)
+    x = cfg["nu"] * np.asarray(cost, dtype=float)
+    ref = np.asarray(reference, dtype=float)
+    if x.shape != a.shape or not np.isfinite(x).all() or cfg["nu"] <= 0:
+        raise ValueError("Expected one finite cost per client and a positive risk parameter.")
+    if (
+        ref.shape != a.shape
+        or not np.isfinite(ref).all()
+        or abs(ref.sum() - m) > 1e-8
+        or ref.min() < lower - 1e-10
+        or ref.max() > upper + 1e-10
+    ):
+        raise ValueError("Infeasible reference policy.")
+
+    # At fixed bandwidth, the cost cap is linear in the inclusion probabilities.
+    d = np.exp(x - x.max())
+    cap = d @ ref
+    p = min_proxy_policy(v, cfg)
+    if d @ p <= cap + 1e-13:
+        return p
+
+    def allocation(mu):
+        # For a given cost multiplier, choose eta so the clipped probabilities sum to m.
+        shift = mu * d
+        lo, hi = np.min(a / upper**2 - shift), np.max(a / lower**2 - shift)
+        for _ in range(65):
+            eta = (lo + hi) / 2
+            p = np.maximum(lower, np.sqrt(a / np.maximum(eta + shift, a / upper**2)))
+            if p.sum() > m:
+                lo = eta
+            else:
+                hi = eta
+        return p
+
+    left, right = 0.0, 1.0
+    for _ in range(80):
+        p = allocation(right)
+        if d @ p <= cap + 1e-13:
+            break
+        right *= 2
+    else:
+        raise ArithmeticError("Could not bracket the cost multiplier.")
+    for _ in range(60):
+        mid = (left + right) / 2
+        candidate = allocation(mid)
+        if d @ candidate > cap:
+            left = mid
+        else:
+            right, p = mid, candidate
+    if abs(p.sum() - m) > 1e-8 or abs(d @ p - cap) > 1e-9:
+        raise ArithmeticError("The allocation failed the cost or participation constraint.")
+    return p
+
+
+def cost_variance(path, *, include_control=False):
+    """Compute Fig. 2(c) and optionally the cost-constrained reference in the text."""
     sheets = pd.read_excel(path, sheet_name=["config", "final_policy"])
     settings = dict(sheets["config"][["key", "value"]].values)
     cfg = {key: float(settings[key]) for key in ("nu", "p_min", "p_max", "cost_policy_temp")}
@@ -102,6 +159,8 @@ def cost_variance(path):
             "Cost-only": p_from_score(-standardize(cost), cfg, cfg["cost_policy_temp"]),
             "Bound attained": contact,
         }
+        if include_control:
+            policies["Min. proxy under cap"] = min_proxy_at_cost(cost, v, policies["Cost-only"], cfg)
         for name, p in policies.items():
             if (
                 not np.isfinite(p).all()

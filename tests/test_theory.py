@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 from exp0_theory_validation_MNIST import CFG, set_seed
-from fedbgt.bounds import cost_variance, log_product_bound, min_proxy_policy
+from fedbgt.bounds import cost_variance, log_product_bound, min_proxy_at_cost, min_proxy_policy
 from fedbgt.logistic import ClientCostProfile, exact_hypergradient, prepare_data
 from fedbgt.sampling import dependent_rounding, project_box_simplex
 
@@ -74,6 +74,29 @@ class TheoryTests(unittest.TestCase):
         cfg = dict(CFG, participation_budget=1, p_min=0.1, p_max=0.7)
         np.testing.assert_allclose(min_proxy_policy([1, 4, 9], cfg), np.array([1, 2, 3]) / 6)
 
+    def test_proxy_under_active_cost_cap(self):
+        cfg = dict(CFG, participation_budget=1, p_min=0.1, p_max=0.7, nu=0.5)
+        # With the two cheapest clients tied, the cap allows 0.2 for client 3.
+        ref = np.array([0.55, 0.25, 0.20])
+        cost = [1.0, 1.0, 3.0]
+        p = min_proxy_at_cost(cost, [1, 1, 4], ref, cfg)
+        np.testing.assert_allclose(p, [0.4, 0.4, 0.2], atol=1e-10)
+        shifted = min_proxy_at_cost(np.add(cost, 2000), [1, 1, 4], ref, cfg)
+        np.testing.assert_allclose(p, shifted, atol=1e-10)
+
+    def test_proxy_with_slack_cost_cap(self):
+        cfg = dict(CFG, participation_budget=1, p_min=0.1, p_max=0.7)
+        cost, v = [1, 2, 3], [9, 4, 1]
+        result = min_proxy_at_cost(cost, v, [0.2, 0.3, 0.5], cfg)
+        np.testing.assert_allclose(result, min_proxy_policy(v, cfg))
+        with self.assertRaises(ValueError):
+            min_proxy_at_cost(cost, v, [0.1, 0.1, 0.8], cfg)
+
+    def test_proxy_with_equal_costs_and_probability_caps(self):
+        cfg = dict(CFG, participation_budget=1, p_min=0.1, p_max=0.6)
+        p = min_proxy_at_cost([2] * 4, [100, 4, 1, 0.01], [0.25] * 4, cfg)
+        np.testing.assert_allclose(p, [0.6, 0.2, 0.1, 0.1], atol=1e-10)
+
     def test_figure_2c_uses_one_draw_and_common_vr_weights(self):
         cfg = dict(
             num_clients=4, participation_budget=2, p_min=0.1, p_max=0.9, nu=0.2, cost_policy_temp=0.5
@@ -95,6 +118,12 @@ class TheoryTests(unittest.TestCase):
                     writer, sheet_name="final_policy", index=False
                 )
             result = cost_variance(path).set_index("policy")
+            full = cost_variance(path, include_control=True).set_index("policy")
+
+        label = "Min. proxy under cap"
+        pd.testing.assert_frame_equal(result, full.drop(index=label))
+        self.assertLessEqual(full.at[label, "V"], result.at["Cost-only", "V"] + 1e-10)
+        self.assertLessEqual(full.at[label, "C_bar"], result.at["Cost-only", "C_bar"] + 1e-10)
 
         self.assertEqual(
             list(result.index), ["FedBGT", "FedBGT-VR", "Min. proxy", "Cost-only", "Bound attained"]

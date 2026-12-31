@@ -50,6 +50,8 @@ Figure 2(c) plots `log_V` against `C_bar` (seconds) for seed 0. [bounds.py](fedb
 
 The two reference policies use the same participation budget and probability bounds as FedBGT, FedBGT-VR and Cost-only. **Min. proxy** (inverted triangle) minimizes the variance proxy alone. **Bound attained** (open diamond) minimizes the product in Proposition 1(ii) and lies on the line `log_V = log_Gamma - nu * C_bar`. In the paper, the open diamond is at `(17.6758, -1.0345)`.
 
+The second part of `--exp0` holds the same bandwidth and weights fixed and minimizes the variance proxy under the cost cap set by Cost-only. This calculation uses the original participation budget and probability bounds. The cap is active for all three seeds. Relative to Cost-only, the minimum proxy is 42.05%, 40.78% and 49.24% lower for seeds 0, 1 and 2, respectively. This is an offline comparison described in the text. The figure shows the five policies above.
+
 The `fig2d_*` sheets retain a separate FedBGT comparison with 16 draws and the unconstrained bound. The `fig2c_*` sheets contain the response and direction checks for panels (d) and (e). The `fig2e_*` sheets contain the memory experiment in panel (f).
 
 ### Tables I and II
@@ -80,7 +82,7 @@ To separate the contribution of memory from that of feedback, we use three contr
 
 Each experiment writes an Excel workbook to `results/`. In Experiments 1–4, `summary` contains one row per run, `trajectory` records the evaluations and `config` lists the settings. Each run uses one method, seed and scenario. Repeating a command resumes after the last completed run, or after the last completed seed for Experiment 0. Use a fresh `--results-dir` when changing settings and pass the same directory to `summarize.py`.
 
-System cost is cumulative modeled straggler latency in seconds. We record the cost at the first evaluation that reaches the target. For accuracy at a common cost, we linearly interpolate each seed's curve at the smallest final cost in the comparison. The two validation-set variants in Table II(a) retain the default CIFAR-10 budget. We reuse the original runs for methods that do not query the validation set. Table II(b) recomputes the budget for its three methods and averages the paired differences across seeds. The interval average integrates the piecewise linear curve over the shared cost range.
+System cost is cumulative modeled straggler latency in seconds. We record the cost at the first evaluation that reaches the target. For accuracy at a common cost, we linearly interpolate each seed's curve at the smallest final cost in the comparison. The two validation-set variants in Table II(a) retain the default CIFAR-10 budget. We reuse the original runs for methods that do not query the validation set. Table II(b) recomputes the budget for its three methods. For each seed, we subtract the zero-influence run from Lite, then report the mean and sample standard deviation of the three differences. The last three columns give test accuracy at the common budget (percentage points), interval-average test accuracy (percentage points) and interval-average validation loss (unscaled). Interval averages integrate the linearly interpolated trajectory from the latest first evaluation to the earliest final evaluation and divide by the length of that interval.
 
 ## Implementation
 

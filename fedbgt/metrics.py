@@ -107,9 +107,19 @@ def trajectory_mean_std(traj_df, group_cols):
     )
 
 
-def mean_accuracy(curve, lo, hi):
-    """Average the piecewise linear accuracy curve over the common cost interval."""
+def interval_mean(curve, column, lo, hi):
+    """Average a piecewise linear trajectory over a shared cost interval."""
+    curve = curve.sort_values("cumulative_system_cost")
     x = curve["cumulative_system_cost"].to_numpy()
+    if not (x.size and x[0] <= lo < hi <= x[-1]) or not (np.diff(x) > 0).all():
+        raise ValueError("The trajectory must cover the interval with strictly increasing costs.")
     grid = np.r_[lo, x[(x > lo) & (x < hi)], hi]
-    y = 100.0 * accuracy_at_budget(curve, grid)
-    return float(np.diff(grid) @ (y[1:] + y[:-1])) / (2.0 * (hi - lo))
+    y = np.interp(grid, x, curve[column].to_numpy())
+    if not np.isfinite(y).all():
+        raise ValueError(f"Nonfinite {column} on the common cost interval.")
+    return float(np.trapezoid(y, grid) / (hi - lo))
+
+
+def mean_accuracy(curve, lo, hi):
+    """Return interval-average test accuracy in percent."""
+    return 100.0 * interval_mean(curve, "test_acc", lo, hi)

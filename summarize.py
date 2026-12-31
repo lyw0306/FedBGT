@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from fedbgt.metrics import accuracy_at_budget, mean_accuracy
+from fedbgt.metrics import accuracy_at_budget, interval_mean, mean_accuracy
 from fedbgt.protocols import BASE_METHODS, COMPARISONS, CONTROL, LITE, MEMORY, VALIDATION_METHODS
 
 COST = "cumulative_system_cost"
@@ -138,16 +138,39 @@ def table_two(folder):
         runs = select(curves, case, [MEMORY, CONTROL, LITE])
         lo, hi = common_interval(runs)
         row = {"Setting": case, "B' (s)": round(hi, 1)}
-        at, avg = {}, {}
+        at, avg, loss = {}, {}, {}
         for method in [MEMORY, CONTROL, LITE]:
             group = [runs[method, seed] for seed in (0, 1, 2)]
             at[method] = np.array([100 * accuracy_at_budget(c, hi) for c in group])
             avg[method] = np.array([mean_accuracy(c, lo, hi) for c in group])
+            if method in (CONTROL, LITE):
+                loss[method] = np.array([interval_mean(c, "val_loss", lo, hi) for c in group])
             row[method] = describe(at[method])
         row["Paired at B'"] = describe(at[LITE] - at[CONTROL])
         row["Paired interval avg."] = describe(avg[LITE] - avg[CONTROL])
+        row["Paired avg. val. loss"] = describe(loss[LITE] - loss[CONTROL], 4)
         rows_b.append(row)
     return pd.DataFrame(rows_a), pd.DataFrame(rows_b)
+
+
+def report_cost_variance(path):
+    from fedbgt.bounds import cost_variance
+
+    values = cost_variance(path, include_control=True)
+    control = values.policy == "Min. proxy under cap"
+    print(values.loc[~control].to_string(index=False, float_format="{:.8f}".format))
+
+    ref = values.loc[values.policy == "Cost-only"].set_index("seed")
+    opt = values.loc[control].set_index("seed")
+    comparison = pd.DataFrame({
+        "Cost-only C_bar": ref.C_bar,
+        "C_bar at min. V": opt.C_bar,
+        "Cost-only V": ref.V,
+        "Min. V": opt.V,
+        "Reduction (%)": 100.0 * (1.0 - opt.V / ref.V),
+    })
+    print("\nMinimum proxy under the Cost-only cost cap (text accompanying Fig. 2(c))")
+    print(comparison.to_string(float_format="{:.8f}".format))
 
 
 def main():
@@ -158,14 +181,11 @@ def main():
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--table", choices=["1", "2", "all"], default="all")
     output.add_argument(
-        "--exp0", action="store_true", help="Report the numerical values in Fig. 2(c)"
+        "--exp0", action="store_true", help="Report Fig. 2(c) and the Cost-only comparison"
     )
     args = parser.parse_args()
     if args.exp0:
-        from fedbgt.bounds import cost_variance
-
-        values = cost_variance(args.results_dir / "exp0_theory_validation_MNIST.xlsx")
-        print(values.to_string(index=False, float_format="{:.8f}".format))
+        report_cost_variance(args.results_dir / "exp0_theory_validation_MNIST.xlsx")
         return
     if args.table in ("1", "all"):
         for dataset in ["MNIST", "CIFAR10"]:
@@ -175,7 +195,7 @@ def main():
         a, b = table_two(args.results_dir)
         print("\nTable II(a)")
         print(a.to_string(index=False))
-        print("\nTable II(b), paired differences in percentage points (Lite minus zero influence)")
+        print("\nTable II(b), Lite minus zero influence (accuracy in pp, validation loss unscaled)")
         print(b.to_string(index=False))
 
 
