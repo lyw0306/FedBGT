@@ -1,0 +1,85 @@
+# FedBGT
+
+Experiment code for *Influence-Guided Bilevel Policy Optimization for Resource-Constrained Federated Learning*.
+
+The server learns how often to schedule each client and how to allocate bandwidth. We use regularized logistic regression on MNIST to compare FedBGT with an implicit hypergradient. The CNN and ResNet-20 experiments use FedBGT-Lite, which follows a single training trajectory.
+
+## Setup
+
+We tested the code with Python 3.12, NumPy 2.5.1 and PyTorch 2.9.0. For CUDA, install the matching PyTorch and torchvision builds for your GPU first. Run the following commands from the repository root.
+
+```bash
+python -m pip install -r requirements.txt
+python -m unittest discover -s tests -v
+```
+
+The tests run on the CPU with synthetic data. They check the hypergradient, the cost–variance bound, dependent rounding, the matched controls, cost interpolation and recovery from an interrupted run.
+
+For a first run on MNIST, use one seed and a separate output directory.
+
+```bash
+python exp1_accuracy_system_cost_MNIST.py --seeds 0 --results-dir results/trial
+```
+
+This runs all nine methods for 150 rounds. A CUDA GPU is recommended for CIFAR-10. The training scripts use CUDA when available and accept `--device cpu`. The logistic regression experiment uses NumPy and SciPy.
+
+The scripts download MNIST and CIFAR-10 to `data/` as needed. To reuse a local copy, pass `--data-dir` with the directory containing `MNIST/raw/` or `cifar-10-batches-py/`.
+
+## Experiments
+
+| Experiment | MNIST | CIFAR-10 |
+| --- | --- | --- |
+| 0. Hypergradients, policy response and tracking | [Logistic regression](exp0_theory_validation_MNIST.py) | — |
+| 1. Accuracy and system cost | [CNN](exp1_accuracy_system_cost_MNIST.py) | [ResNet-20](exp1_accuracy_system_cost_CIFAR10.py) |
+| 2. Influence, memory and bandwidth | [Ablations](exp2_ablation_MNIST.py) | [Ablations](exp2_ablation_CIFAR10.py) |
+| 3. Variance regularization | [Weight sweep](exp3_variance_regularization_MNIST.py) | [Weight sweep](exp3_variance_regularization_CIFAR10.py) |
+| 4. Heterogeneity, validation sets and label noise | [Robustness](exp4_robustness_MNIST.py) | [Robustness](exp4_robustness_CIFAR10.py) |
+
+The paper uses seeds 0, 1 and 2. Each seed fixes the split, initial model and client cost profile across methods. GPU kernels can introduce small run-to-run differences. The [CIFAR-10 pilot](pilot_influence_memory_CIFAR10.py) uses seeds 10, 11 and 12 and runs separately.
+
+### Figure 2
+
+```bash
+python exp0_theory_validation_MNIST.py
+python summarize.py --exp0
+```
+
+The second command evaluates the constrained bound in Proposition 1 for each seed. Panel (c) uses seed 0 and one feedback draw for both methods. We fix the bandwidth and second moments at the FedBGT-VR solution and read the two participation vectors from `final_policy`.
+
+Some worksheet names predate the final panel order. The `fig2c_*` sheets contain the response and direction checks in panels (d) and (e). The `fig2d_*` sheets give the separate 16-draw FedBGT comparison with the unconstrained bound. The `fig2e_*` sheets contain the memory experiment in panel (f).
+
+### Tables I and II
+
+Run the two main comparisons, the CIFAR-10 robustness study and the matched controls in this order.
+
+```bash
+python exp1_accuracy_system_cost_MNIST.py
+python exp1_accuracy_system_cost_CIFAR10.py
+python exp4_robustness_CIFAR10.py
+python exp1_cost_only_memory_CIFAR10.py
+python exp1_exp4_cost_only_memory.py
+python exp1_no_feedback_CIFAR10.py
+python exp4_cost_only_memory_noisy_CIFAR10.py
+python exp4_feedback_control_CIFAR10.py
+python summarize.py
+```
+
+`exp1_exp4_cost_only_memory.py` runs the MNIST control for Table I and three clean CIFAR-10 settings for Table II. The noisy-client zero-influence run is already part of Experiment 4. The final command reads the raw trajectories and prints both tables. Use `--table 1` or `--table 2` to print either table separately.
+
+To separate the contribution of memory from that of feedback, we use three controls.
+
+- **Cost-only + Memory** keeps the Cost-only schedule and adds stored client updates. It incurs no feedback cost.
+- **Lite with zero influence** keeps the feedback evaluations, their modeled cost and the stored updates. Only the influence term is set to zero. The workbooks label this control `FedBGT-Lite (no feedback)`.
+- **w/o Influence** in Experiment 2 uses a rescaled local loss in place of the influence score.
+
+## Reading the results
+
+Each experiment writes an Excel workbook to `results/`. In Experiments 1–4, `summary` contains one row per run, `trajectory` records the evaluations and `config` lists the settings. Each run uses one method, seed and scenario. Repeating a command resumes after the last completed run, or after the last completed seed for Experiment 0. Use a fresh `--results-dir` when changing settings and pass the same directory to `summarize.py`.
+
+System cost is cumulative modeled straggler latency in seconds. We record the cost at the first evaluation that reaches the target. For accuracy at a common cost, we linearly interpolate each seed's curve at the smallest final cost in the comparison. The two validation-set variants in Table II(a) retain the default CIFAR-10 budget. We reuse the original runs for methods that do not query the validation set. Table II(b) recomputes the budget for its three methods and averages the paired differences across seeds. The interval average integrates the piecewise linear curve over the shared cost range.
+
+## Implementation
+
+[config.py](fedbgt/config.py) sets the training defaults. [protocols.py](fedbgt/protocols.py) lists the methods and scenario overrides. The MNIST variance sweep has its own training settings in the experiment script.
+
+For the two-tracker algorithm, start with `run_policy_learning` in [tracking.py](fedbgt/tracking.py). For Lite, start with `run_one_method` in [server.py](fedbgt/server.py). The client computes both losses on the same examples in [client.py](fedbgt/client.py). The server centers the feedback using the previous baseline, updates the second moments and applies the policy step in [policy.py](fedbgt/policy.py).
