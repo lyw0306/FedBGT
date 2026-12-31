@@ -3,18 +3,28 @@
 import numpy as np
 import pandas as pd
 
-from .logistic import cost_surrogate, p_from_score, participation_variance, tilted_allocation
-from .sampling import standardize, uniform_policy
+from .logistic import cost_surrogate, p_from_score, participation_variance
+from .sampling import standardize
 
 
-def log_product_bound(cost, v, cfg):
+def _proxy_weights(v, cfg):
+    m = cfg["participation_budget"]
+    v = np.asarray(v, dtype=float)
+    if v.ndim != 1 or not v.size or not np.isfinite(v).all() or np.any(v <= 0):
+        raise ValueError("Expected a vector of positive, finite weights.")
+    if not 0 < cfg["p_min"] < m / v.size < cfg["p_max"] <= 1:
+        raise ValueError("The uniform policy must lie strictly inside the probability bounds.")
+    return v / m**2
+
+
+def _constrained_optimum(cost, v, cfg):
     """Minimize log(A B) with A = d @ p and B = sum(a / p) on the capped simplex."""
     m, lower, upper = cfg["participation_budget"], cfg["p_min"], cfg["p_max"]
-    x = cfg["nu"] * np.asarray(cost)
+    a = _proxy_weights(v, cfg)
+    x = cfg["nu"] * np.asarray(cost, dtype=float)
+    if x.shape != a.shape or not np.isfinite(x).all():
+        raise ValueError("Expected one finite cost per client.")
     d = np.exp(x - x.max())
-    a = np.asarray(v) / m**2
-    if np.any(a <= 0) or not 0 < lower < m / len(d) < upper <= 1:
-        raise ValueError("Expected positive weights and a strictly feasible uniform policy.")
 
     # At the optimum p minimizes A + t B with t = A / B.
     left, right = np.min(d * lower**2 / a), np.max(d * upper**2 / a)
@@ -41,11 +51,34 @@ def log_product_bound(cost, v, cfg):
     q = lower + np.clip(m - len(p) * lower - room * np.arange(len(p)), 0, room)
     if abs(p.sum() - m) > 1e-8 or abs(np.sort(g) @ q - g @ p) > 1e-8:
         raise ArithmeticError("The candidate allocation failed the optimality check.")
-    return x.max() + np.log(A) + np.log(B)
+    return x.max() + np.log(A) + np.log(B), p
+
+
+def log_product_bound(cost, v, cfg):
+    """Return the log of the constrained lower bound in Proposition 1."""
+    return _constrained_optimum(cost, v, cfg)[0]
+
+
+def min_proxy_policy(v, cfg):
+    """Minimize the variance proxy with the same probability bounds and budget."""
+    m, lower, upper = cfg["participation_budget"], cfg["p_min"], cfg["p_max"]
+    # The multiplier sets a common scale before clipping to the probability bounds.
+    w = np.sqrt(_proxy_weights(v, cfg))
+    lo, hi = 0.0, upper / w.min()
+    for _ in range(65):
+        scale = (lo + hi) / 2
+        p = np.clip(scale * w, lower, upper)
+        if p.sum() > m:
+            hi = scale
+        else:
+            lo = scale
+    if abs(p.sum() - m) > 1e-8:
+        raise ArithmeticError("The minimum-proxy allocation violates the budget.")
+    return p
 
 
 def cost_variance(path):
-    """Compare the A=1 policies using the same VR client costs and second moments."""
+    """Compute the five points in Fig. 2(c) at the final FedBGT-VR costs and weights."""
     sheets = pd.read_excel(path, sheet_name=["config", "final_policy"])
     settings = dict(sheets["config"][["key", "value"]].values)
     cfg = {key: float(settings[key]) for key in ("nu", "p_min", "p_max", "cost_policy_temp")}
@@ -61,22 +94,31 @@ def cost_variance(path):
             if frame["client_id"].tolist() != list(range(cfg["num_clients"])):
                 raise ValueError(f"Incomplete A=1 policies for seed {seed}")
         cost, v = vr["client_cost"].to_numpy(), vr["v_i"].to_numpy()
-        bound = log_product_bound(cost, v, cfg)
+        bound, contact = _constrained_optimum(cost, v, cfg)
         policies = {
-            "Uniform": uniform_policy(cfg),
-            "Cost-only": p_from_score(-standardize(cost), cfg, cfg["cost_policy_temp"]),
             "FedBGT": base["p_i"].to_numpy(),
             "FedBGT-VR": vr["p_i"].to_numpy(),
-            "Tilted allocation": tilted_allocation(v, cost, cfg),
+            "Min. proxy": min_proxy_policy(v, cfg),
+            "Cost-only": p_from_score(-standardize(cost), cfg, cfg["cost_policy_temp"]),
+            "Bound attained": contact,
         }
         for name, p in policies.items():
+            if (
+                not np.isfinite(p).all()
+                or abs(p.sum() - cfg["participation_budget"]) > 1e-8
+                or p.min() < cfg["p_min"] - 1e-10
+                or p.max() > cfg["p_max"] + 1e-10
+            ):
+                raise ValueError(f"Infeasible {name} policy for seed {seed}")
             c_bar = cost_surrogate(p, cost, cfg["nu"])
-            log_v = np.log(participation_variance(p, v, cfg["participation_budget"]))
+            proxy = participation_variance(p, v, cfg["participation_budget"])
+            log_v = np.log(proxy)
             rows.append(
                 {
                     "seed": seed,
                     "policy": name,
                     "C_bar": c_bar,
+                    "V": proxy,
                     "log_V": log_v,
                     "log_Gamma": bound,
                     "gap_to_bound": log_v + cfg["nu"] * c_bar - bound,

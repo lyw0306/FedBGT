@@ -44,9 +44,13 @@ python exp0_theory_validation_MNIST.py
 python summarize.py --exp0
 ```
 
-The second command evaluates the constrained bound in Proposition 1 for each seed. Panel (c) uses seed 0 and one feedback draw for both methods. We fix the bandwidth and second moments at the FedBGT-VR solution and read the two participation vectors from `final_policy`.
+If you already have `exp0_theory_validation_MNIST.xlsx`, run only the second command. Use `--results-dir` to point it to the folder containing the workbook.
 
-Some worksheet names predate the final panel order. The `fig2c_*` sheets contain the response and direction checks in panels (d) and (e). The `fig2d_*` sheets give the separate 16-draw FedBGT comparison with the unconstrained bound. The `fig2e_*` sheets contain the memory experiment in panel (f).
+Figure 2(c) plots `log_V` against `C_bar` (seconds) for seed 0. [bounds.py](fedbgt/bounds.py) reads the FedBGT and FedBGT-VR participation probabilities for one feedback draw (`A=1`) from `final_policy`. All five policies use the final FedBGT-VR bandwidth allocation and second moments.
+
+The two reference policies use the same participation budget and probability bounds as FedBGT, FedBGT-VR and Cost-only. **Min. proxy** (inverted triangle) minimizes the variance proxy alone. **Bound attained** (open diamond) minimizes the product in Proposition 1(ii) and lies on the line `log_V = log_Gamma - nu * C_bar`. In the paper, the open diamond is at `(17.6758, -1.0345)`.
+
+The `fig2d_*` sheets retain a separate FedBGT comparison with 16 draws and the unconstrained bound. The `fig2c_*` sheets contain the response and direction checks for panels (d) and (e). The `fig2e_*` sheets contain the memory experiment in panel (f).
 
 ### Tables I and II
 

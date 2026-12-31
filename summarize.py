@@ -165,7 +165,7 @@ def main():
         from fedbgt.bounds import cost_variance
 
         values = cost_variance(args.results_dir / "exp0_theory_validation_MNIST.xlsx")
-        print(values.to_string(index=False))
+        print(values.to_string(index=False, float_format="{:.8f}".format))
         return
     if args.table in ("1", "all"):
         for dataset in ["MNIST", "CIFAR10"]:
